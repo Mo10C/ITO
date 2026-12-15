@@ -334,6 +334,51 @@
     .pscroll, .pcol{overflow:visible;}
   }
 
+  /* 招待URL・キック・爆発 */
+  .share-btn{background:var(--teal); white-space:nowrap;}
+  .share-btn.done{background:var(--ink);}
+  .kick-btn{color:var(--red); border-color:var(--red);}
+  .prow{flex-wrap:nowrap;}
+  .prow .nm{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .prow .btn, .prow .st, .prow .host-mark{flex:0 0 auto;}
+  .join-notice{display:flex; align-items:center; gap:10px; border:2.5px solid var(--ink); border-radius:12px;
+    padding:10px 12px; margin-bottom:14px; font-weight:800; font-size:14px;}
+  .join-notice.kick{background:#FFE8EA;}
+  .join-notice.boom{background:#FFF3CC;}
+  .join-notice .jn-ic{font-size:26px; line-height:1;}
+  .join-notice .jn-txt{flex:1;}
+  .ex-back{position:fixed; inset:0; z-index:100; display:flex; align-items:center; justify-content:center;
+    background:rgba(23,49,46,.72);}
+  .ex-back.boom{background:rgba(255,120,40,.35);}
+  .ex-box{background:#fff; border:var(--bd); border-radius:20px; box-shadow:var(--sh); padding:26px 40px 22px;
+    text-align:center; min-width:340px;}
+  .ex-bomb{font-size:64px; line-height:1; display:inline-block; animation:exWobble .5s ease-in-out infinite;}
+  .ex-count{font-size:120px; font-weight:800; line-height:1.05; color:var(--red); animation:exPop .9s ease-out;}
+  .ex-msg{font-size:17px; font-weight:800; margin:6px 0 14px;}
+  .ex-boom{position:relative; width:1px; height:1px;}
+  .ex-flash{position:fixed; inset:0; background:#fff; animation:exFlash .7s ease-out forwards; pointer-events:none;}
+  .ex-emoji{position:absolute; left:0; top:0; font-size:200px; line-height:1; transform:translate(-50%,-50%);
+    animation:exBlast .9s cubic-bezier(.2,1.6,.4,1) forwards;}
+  .ex-debris{position:absolute; left:0; top:0; font-size:40px; transform:translate(-50%,-50%);
+    animation:exFly 1.3s cubic-bezier(.15,.8,.3,1) forwards;}
+  .ex-txt{position:absolute; left:0; top:120px; transform:translateX(-50%); white-space:nowrap;
+    font-size:64px; font-weight:800; color:#fff; -webkit-text-stroke:3px var(--ink);
+    text-shadow:5px 5px 0 var(--ink); animation:exPop .6s .15s ease-out both;}
+  @keyframes exWobble{0%,100%{transform:rotate(-8deg);} 50%{transform:rotate(8deg) scale(1.08);}}
+  @keyframes exPop{0%{transform:scale(2.2); opacity:0;} 60%{transform:scale(.92); opacity:1;} 100%{transform:scale(1);}}
+  @keyframes exFlash{0%{opacity:1;} 100%{opacity:0;}}
+  @keyframes exBlast{0%{transform:translate(-50%,-50%) scale(.1);} 100%{transform:translate(-50%,-50%) scale(1.6);}}
+  @keyframes exFly{0%{transform:translate(-50%,-50%) rotate(0); opacity:1;}
+    100%{transform:translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--rot)); opacity:0;}}
+  @keyframes exShake{0%,100%{transform:translate(0,0);} 20%{transform:translate(-12px,6px);} 40%{transform:translate(10px,-8px);}
+    60%{transform:translate(-8px,-4px);} 80%{transform:translate(8px,8px);}}
+  body.shaking #root{animation:exShake .12s linear 8;}
+  @media (prefers-reduced-motion: reduce){
+    .ex-bomb, .ex-count, .ex-flash, .ex-emoji, .ex-txt, body.shaking #root{animation:none;}
+    .ex-emoji{transform:translate(-50%,-50%) scale(1.4);}
+    .ex-debris{display:none;}
+  }
+
   .cfg-err{border-color:var(--red);}
   .cfg-err code{background:#FFE8EA; border-radius:6px; padding:1px 6px; font-size:12px;}
 
@@ -417,17 +462,28 @@ const EMPTY_ROOM = {
   round: 0,
   hostId: "",
   anonymous: false,      // 匿名モード(プレイ中は名前を隠し、結果で公開)
+  kicked: {},            // {pid: 時刻} ホストにキックされた人(スタート画面でお知らせを出す)
+  explode: null,         // 爆発のカウントダウン中 {id, at, by}
+  exploded: null,        // 爆発した直後の印 {at, by}(スタート画面でお知らせを出す)
   players: {},           // {pid: {name, joined, num, played, failed, word, proposal}}
   order: [],             // 作戦ボード: 予想順(小さい順)のpid配列
   board: []              // [{pid, name, num, failed}] 出された順
 };
 
-async function txRoom(fn) {
+/* 名前のない壊れたプレイヤー(退出・キック直後の書き込みで生まれる)を取り除く */
+function cleanPlayers(data) {
+  Object.keys(data.players || {}).forEach((k) => {
+    if (!data.players[k] || !data.players[k].name) delete data.players[k];
+  });
+  return data;
+}
+
+async function txRoom(fn, quiet) {
   if (!db) return;
   try {
     await db.runTransaction(async (t) => {
       const snap = await t.get(roomRef);
-      const data = snap.exists ? snap.data() : JSON.parse(JSON.stringify(EMPTY_ROOM));
+      const data = cleanPlayers(snap.exists ? snap.data() : JSON.parse(JSON.stringify(EMPTY_ROOM)));
       const next = fn(data);
       if (next) {
         next.updatedAt = firebase.firestore.FieldValue.serverTimestamp();
@@ -436,8 +492,18 @@ async function txRoom(fn) {
     });
   } catch (e) {
     console.error(e);
-    alert("通信に失敗しました。もう一度お試しください。");
+    if (!quiet) alert("通信に失敗しました。もう一度お試しください。");
   }
+}
+
+/* 自分がまだ部屋にいる時だけ、自分の項目を書き換える(キック・退出後に書き込まない) */
+function setMyField(key, val) {
+  return txRoom((d) => {
+    const me = d.players && d.players[pid];
+    if (!me || me[key] === val) return null;
+    me[key] = val;
+    return d;
+  }, true);
 }
 
 function shuffle(arr) {
@@ -585,7 +651,10 @@ function finishRouletteTx(rid) {
 const actions = {
   join(name) {
     return txRoom((d) => {
+      if (d.explode && Date.now() - (d.explode.at || 0) > 15000) d = JSON.parse(JSON.stringify(EMPTY_ROOM)); // 爆発途中で放置された部屋
       d.players = d.players || {};
+      if (d.kicked) delete d.kicked[pid];
+      d.exploded = null;
       d.players[pid] = {name: name, joined: Date.now(), num: null, played: false, failed: false, word: "", proposal: ""};
       if (!d.hostId || !d.players[d.hostId]) d.hostId = pid;
       return d;
@@ -625,6 +694,53 @@ const actions = {
     });
   },
   playBot(id) { return playCardAs(id, true); },
+  /* ホスト: メンバーをキック */
+  kick(id) {
+    return txRoom((d) => {
+      if (d.hostId !== pid || id === pid || !d.players || !d.players[id]) return null;
+      const wasBot = !!d.players[id].bot;
+      delete d.players[id];
+      d.order = (d.order || []).filter((x) => x !== id);
+      if (!wasBot) {
+        d.kicked = d.kicked || {};
+        d.kicked[id] = Date.now();
+      }
+      // ラウンド中にキックした結果、全員出し終わっていれば結果へ
+      if (d.phase === "playing") {
+        const holders = Object.values(d.players).filter((p) => p.num != null);
+        if (holders.length && holders.every((p) => p.played)) {
+          d.phase = "result";
+          d.result = (d.board || []).some((c) => c.failed) ? "miss" : "clear";
+        }
+      }
+      return d;
+    });
+  },
+  /* ホスト: 部屋を爆発(カウントダウン開始 → 全員の画面で演出 → 部屋をまっさらに) */
+  startExplode() {
+    return txRoom((d) => {
+      if (d.hostId !== pid || d.explode) return null;
+      const me = d.players && d.players[pid];
+      d.explode = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        at: Date.now(), by: me ? me.name : ""};
+      return d;
+    });
+  },
+  cancelExplode() {
+    return txRoom((d) => {
+      if (!d.explode || d.hostId !== pid) return null;
+      d.explode = null;
+      return d;
+    });
+  },
+  finishExplode(id) {
+    return txRoom((d) => {
+      if (!d.explode || d.explode.id !== id) return null;   // 何人から呼ばれても1回だけ
+      const next = JSON.parse(JSON.stringify(EMPTY_ROOM));
+      next.exploded = {at: Date.now(), by: d.explode.by};
+      return next;
+    });
+  },
   becomeHost() {
     return txRoom((d) => { d.hostId = pid; return d; });
   },
@@ -646,10 +762,7 @@ const actions = {
   finishRoulette(rid) { return finishRouletteTx(rid); },
   /* 一覧画面: 候補からホストが任意に選んで決定 */
   pickDeal(id) { return pickDealTx(id); },
-  setProposal(t) {
-    if (!db) return;
-    roomRef.update({["players." + pid + ".proposal"]: t}).catch(() => {});
-  },
+  setProposal(t) { return setMyField("proposal", t); },
   playCard() { return playCardAs(pid, false); },
   /* 作戦ボード: id の人を to 番目へ移動(サーバー上の最新の並びに対して適用) */
   moveOrder(id, to) {
@@ -687,10 +800,7 @@ const actions = {
       return d;
     });
   },
-  setWord(w) {
-    if (!db) return;
-    roomRef.update({["players." + pid + ".word"]: w}).catch(() => {});
-  }
+  setWord(w) { return setMyField("word", w); }
 };
 
 /* ============ UI 部品 ============ */
@@ -755,7 +865,23 @@ function HowTo() {
   );
 }
 
-function JoinScreen({defaultRoom, onJoin}) {
+function JoinNotice({notice, onClose}) {
+  if (!notice) return null;
+  const boom = notice.type === "boom";
+  return (
+    <div className={"join-notice " + (boom ? "boom" : "kick")}>
+      <span className="jn-ic">{boom ? "💥" : "🚪"}</span>
+      <div className="jn-txt">
+        {boom
+          ? <React.Fragment>部屋「{notice.room}」は{notice.by ? " " + notice.by + " さんによって" : ""}爆発しました!</React.Fragment>
+          : <React.Fragment>ホストによって部屋「{notice.room}」からキックされました</React.Fragment>}
+      </div>
+      <button className="btn sm ghost" onClick={onClose}>✕</button>
+    </div>
+  );
+}
+
+function JoinScreen({defaultRoom, onJoin, notice, onCloseNotice}) {
   const [name, setName] = useState("");
   const [roomWord, setRoomWord] = useState(defaultRoom || "");
   const ok = name.trim().length > 0 && normalizeRoomId(roomWord).length > 0;
@@ -774,6 +900,7 @@ function JoinScreen({defaultRoom, onJoin}) {
           </div>
         </div>
         <div className="panel big-form">
+          <JoinNotice notice={notice} onClose={onCloseNotice} />
           <div className="label">ユーザーネーム</div>
           <input type="text" maxLength={12} placeholder="例:もと"
             value={name} onChange={(e) => setName(e.target.value)}
@@ -837,6 +964,44 @@ function AnonToggle({room}) {
   );
 }
 
+/* 招待URL(合言葉つき)を1クリックでコピー */
+function inviteUrl(roomId) {
+  return location.href.split("#")[0] + "#" + encodeURIComponent(roomId);
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    if (ok) return true;
+  } catch (e) {}
+  return false;
+}
+function ShareButton({roomId, short}) {
+  const [done, setDone] = useState(false);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const click = async () => {
+    const url = inviteUrl(roomId);
+    if (await copyText(url)) {
+      setDone(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setDone(false), 2000);
+    } else {
+      window.prompt("このURLをコピーして送ってください", url);
+    }
+  };
+  return (
+    <button className={"btn sm share-btn" + (done ? " done" : "")} onClick={click}
+      title={"招待URLをコピー: " + inviteUrl(roomId)}>
+      {done ? "✅ コピーしました!" : (short ? "🔗 招待URL" : "🔗 招待URLをコピー")}
+    </button>
+  );
+}
+
 function LeaveButton() {
   return (
     <button className="btn sm ghost" onClick={() => {
@@ -853,6 +1018,7 @@ function TopBar({room, roomId, title}) {
       <RoomChips room={room} roomId={roomId} />
       {title && <span className="topbar-title">{title}</span>}
       <span className="sp" />
+      <ShareButton roomId={roomId} />
       <HowToLink />
       <LeaveButton />
     </div>
@@ -880,6 +1046,7 @@ function ThemeBar({room, roomId}) {
       </div>
       <div className="play-side right">
         {missCount > 0 && <span className="round-chip miss">✕ ミス {missCount}</span>}
+        <ShareButton roomId={roomId} short />
         <HowToLink />
       </div>
     </div>
@@ -1321,11 +1488,18 @@ function PlayerList({room}) {
             <span className="nm">{p.name}</span>
             {p.id === room.hostId && <span className="host-mark">HOST</span>}
             <span className="sp" />
-            {(p.proposal || "").trim() && <span className="st prop">📝 候補済</span>}
+            {(p.proposal || "").trim() && (
+              <span className="st prop" title="お題候補を登録済み">{room.hostId === pid ? "📝" : "📝 候補済"}</span>
+            )}
             {room.hostId === pid && p.id !== pid && (
-              <button className="btn sm ghost" onClick={() => {
-                if (window.confirm(p.name + " にHOSTを渡しますか?")) actions.transferHost(p.id);
-              }}>HOST譲渡</button>
+              <React.Fragment>
+                <button className="btn sm ghost" onClick={() => {
+                  if (window.confirm(p.name + " にHOSTを渡しますか?")) actions.transferHost(p.id);
+                }}>HOST譲渡</button>
+                <button className="btn sm ghost kick-btn" title={p.name + " をキック"} onClick={() => {
+                  if (window.confirm(p.name + " を部屋からキックしますか?")) actions.kick(p.id);
+                }}>キック</button>
+              </React.Fragment>
             )}
           </div>
         ))}
@@ -1408,12 +1582,12 @@ function HostPanel({room, isHost}) {
         <hr className="hr" style={{margin: "4px 0"}} />
         {dangerOpen ? (
           <div className="row wrap">
-            <span className="note">全員退出してまっさらに戻します。いい?</span>
-            <button className="btn sm warn" onClick={() => { setDangerOpen(false); actions.resetAll(); }}>部屋を初期化</button>
+            <span className="note">全員が部屋から追い出されます。本当に爆発させる?</span>
+            <button className="btn sm warn" onClick={() => { setDangerOpen(false); actions.startExplode(); }}>💣 爆発!</button>
             <button className="btn sm ghost" onClick={() => setDangerOpen(false)}>やめる</button>
           </div>
         ) : (
-          <div><button className="btn sm ghost" onClick={() => setDangerOpen(true)}>部屋を初期化…</button></div>
+          <div><button className="btn sm ghost" onClick={() => setDangerOpen(true)}>💣 部屋を爆発させる…</button></div>
         )}
       </div>
     </div>
@@ -1529,12 +1703,76 @@ function ResultScreen({room, roomId, isHost}) {
   );
 }
 
+/* 部屋の爆発演出: 3・2・1 → 💥 → 全員スタート画面へ */
+const DEBRIS = ["🧱", "💥", "✨", "🔥", "🃏", "🧱", "⭐", "💨", "🔥", "🧱", "✨", "🃏", "💥", "⭐", "🧱", "💨"];
+function ExplodeOverlay({room, isHost}) {
+  const ex = room.explode;
+  const id = ex && ex.id;
+  const [t, setT] = useState(0);
+  useEffect(() => {
+    if (!id) return;
+    const start = Date.now();
+    const late = Date.now() - (ex.at || 0) > 10000;   // 途中参加・リロード: すぐ片付ける
+    let iv = null;
+    const timers = [];
+    if (late) {
+      setT(99999);
+      timers.push(setTimeout(() => actions.finishExplode(id), isHost ? 300 : 1500));
+    } else {
+      setT(0);
+      iv = setInterval(() => setT(Date.now() - start), 100);
+      // ホストが落ちていても他の人の画面から片付く(反映は1回だけ)
+      timers.push(setTimeout(() => actions.finishExplode(id), isHost ? 5000 : 7500));
+    }
+    return () => { clearInterval(iv); timers.forEach(clearTimeout); };
+  }, [id]);
+  const boom = !!id && t >= 3000;
+  useEffect(() => {
+    document.body.classList.toggle("shaking", boom);
+    return () => document.body.classList.remove("shaking");
+  }, [boom]);
+  if (!ex) return null;
+  const count = Math.max(1, 3 - Math.floor(t / 1000));
+  return (
+    <div className={"ex-back" + (boom ? " boom" : "")}>
+      {!boom ? (
+        <div className="ex-box">
+          <div className="ex-bomb">💣</div>
+          <div key={count} className="ex-count">{count}</div>
+          <div className="ex-msg">{ex.by ? ex.by + " さんが" : "ホストが"}部屋を爆発させます…!</div>
+          {isHost && (
+            <button className="btn ghost" onClick={actions.cancelExplode}>✋ やめる(爆発を止める)</button>
+          )}
+        </div>
+      ) : (
+        <div className="ex-boom">
+          <div className="ex-flash" />
+          <div className="ex-emoji">💥</div>
+          {DEBRIS.map((d, i) => {
+            const a = (i / DEBRIS.length) * Math.PI * 2 + (i % 3) * 0.3;
+            const r = 260 + (i * 47) % 220;
+            return (
+              <span key={i} className="ex-debris" style={{
+                "--dx": Math.round(Math.cos(a) * r) + "px",
+                "--dy": Math.round(Math.sin(a) * r) + "px",
+                "--rot": ((i * 97) % 720 - 360) + "deg"
+              }}>{d}</span>
+            );
+          })}
+          <div className="ex-txt">ドカーン!!</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ============ ルーム画面 ============ */
 function Room({room, roomId}) {
   const isHost = room.hostId === pid;
   const ph = room.phase;
   return (
     <div>
+      <ExplodeOverlay room={room} isHost={isHost} />
       {ph === "playing" ? <PlayScreen room={room} roomId={roomId} isHost={isHost} />
         : ph === "result" ? <ResultScreen room={room} roomId={roomId} isHost={isHost} />
         : ph === "select" ? <SelectScreen room={room} roomId={roomId} isHost={isHost} />
@@ -1548,6 +1786,8 @@ function App() {
   const [roomId, setRoomId] = useState(initialRoom);
   const [room, setRoom] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState(null);   // {type: "kick"|"boom", room, by}
+  const wasIn = useRef(false);
 
   useEffect(() => {
     if (!CONFIG_OK) { setLoading(false); return; }
@@ -1563,13 +1803,32 @@ function App() {
     return unsub;
   }, [roomId]);
 
+  const me = roomId && room && room.players && room.players[pid];
+  const joined = !!(me && me.name);
+
+  /* 部屋にいたのに消えた → キックか爆発ならお知らせを出し、合言葉を空にしてスタート画面へ */
+  useEffect(() => {
+    if (joined) { wasIn.current = true; return; }
+    if (!wasIn.current || !room) return;
+    wasIn.current = false;
+    let n = null;
+    if (room.kicked && room.kicked[pid]) n = {type: "kick", room: roomId};
+    else if (room.exploded) n = {type: "boom", room: roomId, by: room.exploded.by};
+    if (!n) return;
+    setNotice(n);
+    setRoomId("");
+    try { sessionStorage.removeItem("ito_room"); } catch (e) {}
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  }, [joined, room]);
+
   if (!CONFIG_OK) return <ConfigError />;
   if (loading) return <CenterScreen><div className="panel"><p className="note" style={{margin: 0}}>接続中…</p></div></CenterScreen>;
 
-  const joined = roomId && room && room.players && room.players[pid];
   if (!joined) {
-    return <JoinScreen defaultRoom={roomId}
+    return <JoinScreen key={roomId || "none"} defaultRoom={roomId} notice={notice}
+      onCloseNotice={() => setNotice(null)}
       onJoin={(name, rid) => {
+        setNotice(null);
         roomRef = db.collection("ito").doc(rid);
         actions.join(name);
         setRoomId(rid);
