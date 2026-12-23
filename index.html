@@ -379,6 +379,27 @@
     .ex-debris{display:none;}
   }
 
+  /* 長い文章への対応(文字数無制限) */
+  .play-theme .txt, .rl-txt, .tile-txt, .mword, .brow .bword, .ptxt, .prop-row .ptxt,
+  .mname, .bname, .tn, .watch-msg, .ex-msg, .jn-txt, .tile-by, .rl-by, .pby{overflow-wrap:anywhere; word-break:normal;}
+  .mword, .brow .bword, .tile-txt, .ptxt{white-space:pre-wrap;}
+  .play-theme .txt{max-height:22vh; overflow-y:auto;}
+  .play-theme .txt.long{font-size:22px;} .play-theme .txt.xlong{font-size:16px; line-height:1.45; text-align:left;}
+  .rl-window{max-height:46vh; overflow-y:auto;}
+  .rl-txt.long{font-size:20px;} .rl-txt.xlong{font-size:15px; line-height:1.5;}
+  .tile-txt.long{font-size:17px;} .tile-txt.xlong{font-size:14px; line-height:1.5;}
+  .mword.long{font-size:16px;} .mword.xlong{font-size:13.5px; line-height:1.5;}
+  .brow .bword.long{font-size:15px;} .brow .bword.xlong{font-size:13px; line-height:1.5;}
+  .prow .nm{max-width:100%;}
+  .trow .tn{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .word-input{width:100%; font-family:inherit; font-size:16px; font-weight:700; color:var(--ink);
+    border:var(--bd); border-radius:12px; padding:10px 12px; resize:none; field-sizing:content;
+    min-height:64px; max-height:18vh; line-height:1.5; background:#fff; flex:0 0 auto;}
+  .pc-card{min-height:90px;}
+  .clamp{display:-webkit-box; -webkit-box-orient:vertical; overflow:hidden;}
+  .clamp.c1{-webkit-line-clamp:1;} .clamp.c3{-webkit-line-clamp:3;} .clamp.c5{-webkit-line-clamp:5;}
+  .word-input:focus{outline:none; border-color:var(--teal); box-shadow:0 0 0 3px rgba(35,181,163,.25);}
+
   .cfg-err{border-color:var(--red);}
   .cfg-err code{background:#FFE8EA; border-radius:6px; padding:1px 6px; font-size:12px;}
 
@@ -426,7 +447,7 @@ if (CONFIG_OK) {
 
 /* 部屋の合言葉 → FirestoreドキュメントID */
 function normalizeRoomId(s) {
-  let id = (s || "").trim().replace(/[\/\s]+/g, "-").slice(0, 20);
+  let id = (s || "").trim().replace(/[\/\s]+/g, "-").slice(0, 400);   // FirestoreのID上限(1500バイト)対策
   if (id === "." || id === "..") id = "room-" + id.length;
   return id;
 }
@@ -469,6 +490,12 @@ const EMPTY_ROOM = {
   order: [],             // 作戦ボード: 予想順(小さい順)のpid配列
   board: []              // [{pid, name, num, failed}] 出された順
 };
+
+/* 文章の長さに合わせて文字サイズを下げるクラス */
+function lenClass(t) {
+  const n = (t || "").length;
+  return n > 120 ? " xlong" : n > 40 ? " long" : "";
+}
 
 /* 名前のない壊れたプレイヤー(退出・キック直後の書き込みで生まれる)を取り除く */
 function cleanPlayers(data) {
@@ -902,12 +929,12 @@ function JoinScreen({defaultRoom, onJoin, notice, onCloseNotice}) {
         <div className="panel big-form">
           <JoinNotice notice={notice} onClose={onCloseNotice} />
           <div className="label">ユーザーネーム</div>
-          <input type="text" maxLength={12} placeholder="例:もと"
+          <input type="text" placeholder="例:もと"
             value={name} onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") go(); }} />
           <div style={{height: 14}} />
           <div className="label">部屋の合言葉</div>
-          <input type="text" maxLength={20} placeholder="例: あいことば"
+          <input type="text" placeholder="例: あいことば"
             value={roomWord} onChange={(e) => setRoomWord(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") go(); }} />
           <div style={{height: 16}} />
@@ -1035,7 +1062,7 @@ function ThemeBar({room, roomId}) {
       </div>
       <div className="play-theme">
         <div className="label">お題</div>
-        <div className="txt">{room.theme || "(お題なし)"}</div>
+        <div className={"txt" + lenClass(room.theme)}>{room.theme || "(お題なし)"}</div>
         {(room.themeBy || room.anonymous) && (
           <div className="by">
             {room.themeBy && (room.themeVia === "roulette" ? "🎰 ルーレットで決定" : "👉 ホストが選択")}
@@ -1070,7 +1097,7 @@ function ProposalPanel({room, title, compact}) {
     <div className={"panel" + (compact ? "" : " big-form")}>
       <div className="label">{title || "お題候補を登録(1人1つ)"}</div>
       <div className="row">
-        <input type="text" maxLength={60} style={{flex: 1, minWidth: 0}}
+        <input type="text" style={{flex: 1, minWidth: 0}}
           placeholder={me.proposal ? "書き直す…" : (compact ? "お題を出そう" : "お題を出そう(例: 好きな食べ物)")}
           value={t} onChange={(e) => setT(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") submit(); }} />
@@ -1081,7 +1108,7 @@ function ProposalPanel({room, title, compact}) {
       {me.proposal && (
         <div className="prop-row me" style={{marginTop: 10}}>
           <div className="ptxt">
-            {me.proposal}
+            <div className={"clamp " + (compact ? "c1" : "c5")} title={me.proposal}>{me.proposal}</div>
             <div className="pby">あなたの候補</div>
           </div>
           <button className="btn sm ghost" onClick={() => actions.setProposal("")}>取消</button>
@@ -1089,7 +1116,7 @@ function ProposalPanel({room, title, compact}) {
       )}
       <div style={{height: 8}} />
       <p className="note" style={{margin: 0}}>
-        登録済み {count} / {total}人。ホストが「お題一覧をみる」を押すと、全員の画面に一覧が出ます。
+        登録済み {count} / {total}人。{compact ? "" : "ホストが「お題一覧をみる」を押すと、全員の画面に一覧が出ます。"}
       </p>
     </div>
   );
@@ -1185,7 +1212,7 @@ function SelectScreen({room, roomId, isHost}) {
               <div className="tiles">
                 {list.map((p, i) => (
                   <div key={p.pid} className={tileClass(i)}>
-                    <div className="tile-txt">{p.text}</div>
+                    <div className={"tile-txt" + lenClass(p.text)}>{p.text}</div>
                     {!hideNames(room) && <div className="tile-by">by {p.name}</div>}
                     {isHost && !spinning && (
                       <button className="btn sm" onClick={() => pick(p)}>これに決定</button>
@@ -1203,7 +1230,7 @@ function SelectScreen({room, roomId, isHost}) {
               <div className={"rl-window" + (done ? " hit" : "")}>
                 {cur && (
                   <div key={st.step} className="rl-tick">
-                    <div className="rl-txt">{cur.text}</div>
+                    <div className={"rl-txt" + lenClass(cur.text)}>{cur.text}</div>
                     {!hideNames(room) && <div className="rl-by">by {cur.name}</div>}
                   </div>
                 )}
@@ -1265,7 +1292,7 @@ function WordField({me}) {
   return (
     <div>
       <div className="label">たとえワード</div>
-      <input type="text" maxLength={30} placeholder="例: おにぎりの具ならシャケ"
+      <textarea className="word-input" rows={2} placeholder="例: おにぎりの具ならシャケ"
         value={w} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
@@ -1399,7 +1426,7 @@ function WordBoard({room}) {
                 {!hideNames(room) && p.id === room.hostId && <span className="host-mark">HOST</span>}
                 {p.bot && <span className="st bot">#{p.num}</span>}
               </div>
-              <div className={"mword" + (p.word ? "" : " empty")}>{p.word || "(考え中…)"}</div>
+              <div className={"mword" + (p.word ? lenClass(p.word) : " empty")}>{p.word || "(考え中…)"}</div>
             </div>
             {p.bot && (
               <div className="mbtns">
@@ -1435,7 +1462,7 @@ function PlayedBoard({room}) {
             <div key={c.pid + "-" + c.num} className={"brow" + (c.failed ? " ng" : "")}>
               <span className="bnum">{c.num}</span>
               <div className="bbody">
-                <div className={"bword" + (w ? "" : " empty")}>{w || "(たとえワードなし)"}</div>
+                <div className={"bword" + (w ? lenClass(w) : " empty")}>{w || "(たとえワードなし)"}</div>
                 <div className="bname">
                   {c.failed ? "✕ " : ""}
                   {hideNames(room) ? (c.pid === pid ? "あなた" : (c.failed ? "ミス" : "")) : c.name}
@@ -1538,7 +1565,7 @@ function HostPanel({room, isHost}) {
       <div className="pscroll">
         <div>
           <div className="label">お題を直接入力して決める</div>
-          <input type="text" maxLength={60} placeholder="お題を入力(例: コンビニで人気の商品)"
+          <input type="text" placeholder="お題を入力(例: コンビニで人気の商品)"
             value={theme} onChange={(e) => setTheme(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") deal(); }} />
           <div style={{height: 8}} />
@@ -1623,7 +1650,7 @@ function NextRoundHost({room, candCount}) {
     <div className="panel pc-ctrl next-host">
       <div className="label">次のお題(ホスト)</div>
       <div className="row" style={{width: "100%"}}>
-        <input type="text" maxLength={60} style={{flex: 1, minWidth: 0}} placeholder="お題を直接入力"
+        <input type="text" style={{flex: 1, minWidth: 0}} placeholder="お題を直接入力"
           value={theme} onChange={(e) => setTheme(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") deal(); }} />
         <button className="btn" style={{flex: "0 0 auto"}} disabled={!canDeal} onClick={deal}>開始</button>
@@ -1659,7 +1686,6 @@ function ResultScreen({room, roomId, isHost}) {
               {perfect ? "全員のカードを順番どおりに出し切りました!" : "ミス " + miss + " 回。次はパーフェクトを狙おう!"}
             </div>
           </div>
-          <ProposalPanel room={room} title="次のお題候補を登録" compact />
           {isHost ? <NextRoundHost room={room} candCount={candCount} /> : (
             <div className="panel pc-ctrl">
               <span className="note">ホストが次のお題を準備中…</span>
@@ -1667,6 +1693,7 @@ function ResultScreen({room, roomId, isHost}) {
               <LeaveButton />
             </div>
           )}
+          <ProposalPanel room={room} title="次のお題候補を登録" compact />
         </div>
 
         <div className="panel pcol-panel">
@@ -1677,7 +1704,7 @@ function ResultScreen({room, roomId, isHost}) {
                 <span className="anum">{c.num}</span>
                 <div className="mbody">
                   <div className="mname">{c.failed ? "✕ " : ""}{c.name}</div>
-                  <div className={"mword" + (wordOf(c) ? "" : " empty")}>{wordOf(c) || "(たとえワードなし)"}</div>
+                  <div className={"mword" + (wordOf(c) ? lenClass(wordOf(c)) : " empty")}>{wordOf(c) || "(たとえワードなし)"}</div>
                 </div>
               </div>
             ))}
