@@ -400,6 +400,37 @@
   .clamp.c1{-webkit-line-clamp:1;} .clamp.c3{-webkit-line-clamp:3;} .clamp.c5{-webkit-line-clamp:5;}
   .word-input:focus{outline:none; border-color:var(--teal); box-shadow:0 0 0 3px rgba(35,181,163,.25);}
 
+  /* 結果画面: 予想との比較 */
+  .cmp-panel{grid-column:2 / 4;}
+  .cmp-head{display:grid; grid-template-columns:1fr 1fr; gap:12px;}
+  .cmp-head .label{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+  .cmp-head .cmp-sum{margin:0; padding:2px 10px; font-size:12px; letter-spacing:0; color:var(--ink);}
+  .cmp-head .cmp-sum b{font-size:15px;}
+  .cmp-grid{display:grid; grid-template-columns:1fr 1fr; gap:6px 12px; align-items:stretch;}
+  .cmp-grid .arow{padding:5px 12px;}
+  .arow.plan.hit{border-color:var(--teal); background:#EFFAF7;}
+  .arow.plan.off{background:#FFFBF2; border-color:#C9A24A;}
+  .arow.plan .anum{color:var(--muted);}
+  .tabs{display:flex; gap:6px; margin-bottom:10px;}
+  .tab{font-family:inherit; flex:1; font-size:12.5px; font-weight:800; cursor:pointer; padding:7px 6px;
+    border:2px solid var(--ink); border-radius:10px; background:#fff; color:var(--ink);}
+  .tab.on{background:var(--ink); color:#fff;}
+  .cmp-sum{font-size:14px; font-weight:800; background:#FFF6DC; border:2px solid rgba(138,106,0,.35);
+    border-radius:10px; padding:7px 10px; margin-bottom:10px;}
+  .cmp-sum b{font-size:18px;}
+  .cmp{display:inline-block; font-size:10.5px; font-weight:800; border-radius:999px; padding:1px 8px; margin-left:8px;}
+  .cmp.hit{background:#DFF7EF; color:var(--teal-dk); border:1.5px solid var(--teal);}
+  .cmp.off{background:#FFF1D6; color:#8A5A00; border:1.5px solid rgba(138,90,0,.4);}
+  .arow .arank{flex:0 0 22px; height:22px; border-radius:50%; background:var(--ink); color:#fff;
+    font-size:11px; font-weight:800; display:flex; align-items:center; justify-content:center;}
+  .arow .anum{flex:0 0 48px;}
+  .trow.hit{border-color:var(--teal); background:#EFFAF7;}
+  .trow.off{background:#FFFBF2;}
+  .trow .tv.sm{font-size:15px; color:var(--muted);}
+  .trow .tres{flex:0 0 auto; font-size:11px; font-weight:800; border-radius:999px; padding:2px 8px;
+    background:#FFF1D6; color:#8A5A00;}
+  .trow .tres.hit{background:var(--teal); color:#fff; font-size:13px;}
+
   .cfg-err{border-color:var(--red);}
   .cfg-err code{background:#FFE8EA; border-radius:6px; padding:1px 6px; font-size:12px;}
 
@@ -485,6 +516,7 @@ const EMPTY_ROOM = {
   anonymous: false,      // 匿名モード(プレイ中は名前を隠し、結果で公開)
   kicked: {},            // {pid: 時刻} ホストにキックされた人(スタート画面でお知らせを出す)
   explode: null,         // 爆発のカウントダウン中 {id, at, by}
+  plan: null,            // 最初のカードが出る直前の作戦ボードの並び [{pid, name}](結果画面で比較)
   exploded: null,        // 爆発した直後の印 {at, by}(スタート画面でお知らせを出す)
   players: {},           // {pid: {name, joined, num, played, failed, word, proposal}}
   order: [],             // 作戦ボード: 予想順(小さい順)のpid配列
@@ -556,7 +588,7 @@ function candidates(players) {
 /* ラウンドの状態を片付ける(ロビー/一覧画面へ戻るとき) */
 function clearRound(d) {
   d.result = null; d.board = []; d.theme = ""; d.order = [];
-  d.themeBy = ""; d.themeVia = ""; d.roulette = null;
+  d.themeBy = ""; d.themeVia = ""; d.roulette = null; d.plan = null;
   Object.values(d.players || {}).forEach((p) => {
     p.num = null; p.played = false; p.failed = false; p.word = "";
   });
@@ -576,6 +608,7 @@ function dealInto(d, theme) {
   d.phase = "playing";
   d.result = null;
   d.board = [];
+  d.plan = null;
   d.round = (d.round || 0) + 1;
   return true;
 }
@@ -606,6 +639,11 @@ function playCardAs(actor, botOnly) {
     const me = d.players && d.players[actor];
     if (!me || me.played || me.num == null) return null;
     if (botOnly && !me.bot) return null;
+    if (!d.board || d.board.length === 0) {
+      // 出す前の予想(作戦ボードの並び)を保存
+      d.plan = aliveOrder(d).map((p) => ({pid: p.id, name: p.name, word: p.word || ""}));
+      d.board = d.board || [];
+    }
     const skipped = Object.entries(d.players)
       .filter(([id, p]) => id !== actor && !p.played && p.num != null && p.num < me.num)
       .sort((a, b) => a[1].num - b[1].num);
@@ -1675,6 +1713,22 @@ function ResultScreen({room, roomId, isHost}) {
   const answer = board.slice().sort((a, b) => a.num - b.num);
   const wordOf = (c) => { const p = room.players && room.players[c.pid]; return (p && p.word) || ""; };
   const candCount = candidates(room.players).length;
+
+  /* 予想(出す前の作戦ボード)と正解の順位を比べる。比べるのはカードを持っていた人だけ */
+  const inBoard = {};
+  answer.forEach((c, i) => { inBoard[c.pid] = i + 1; });          // 正解の順位
+  const plan = (room.plan || []).filter((x) => inBoard[x.pid]);
+  const planRank = {};
+  plan.forEach((x, i) => { planRank[x.pid] = i + 1; });          // 予想の順位
+  const hasPlan = plan.length > 0;
+  const hits = plan.filter((x) => planRank[x.pid] === inBoard[x.pid]).length;
+  const diffMark = (pidKey) => {
+    const pr = planRank[pidKey], ar = inBoard[pidKey];
+    if (!pr) return null;
+    if (pr === ar) return <span className="cmp hit">🎯 予想どおり</span>;
+    return <span className="cmp off">予想 {pr}番目</span>;
+  };
+
   return (
     <div className="screen">
       <ThemeBar room={room} roomId={roomId} />
@@ -1696,34 +1750,56 @@ function ResultScreen({room, roomId, isHost}) {
           <ProposalPanel room={room} title="次のお題候補を登録" compact />
         </div>
 
-        <div className="panel pcol-panel">
-          <div className="label">答え合わせ(小さい順)</div>
-          <div className="pscroll">
-            {answer.map((c) => (
-              <div key={c.pid + "-" + c.num} className={"arow" + (c.failed ? " ng" : "")}>
-                <span className="anum">{c.num}</span>
-                <div className="mbody">
-                  <div className="mname">{c.failed ? "✕ " : ""}{c.name}</div>
-                  <div className={"mword" + (wordOf(c) ? lenClass(wordOf(c)) : " empty")}>{wordOf(c) || "(たとえワードなし)"}</div>
-                </div>
-              </div>
-            ))}
+        {/* 中央=正解の順 / 右=出す前の予想。行の高さをそろえて横に見比べる */}
+        <div className="panel pcol-panel cmp-panel">
+          <div className="cmp-head">
+            <div className="label">答え合わせ(正解の順)</div>
+            <div className="label">
+              🧠 出す前の予想
+              {hasPlan && <span className="cmp-sum">🎯 予想どおり <b>{hits}</b> / {plan.length}人</span>}
+            </div>
           </div>
-        </div>
-
-        <div className="panel pcol-panel">
-          <div className="label">出した順</div>
           <div className="pscroll">
-            {board.map((c, i) => (
-              <div key={c.pid + "-" + c.num} className={"trow" + (c.failed ? " ng" : "")}>
-                <span className="ti">{i + 1}</span>
-                <span className="tn">{c.name}</span>
-                <span className="sp" />
-                <span className="tv">{c.failed ? "✕ " : ""}{c.num}</span>
-              </div>
-            ))}
+            <div className="cmp-grid">
+              {Array.from({length: Math.max(answer.length, plan.length, 1)}).map((_, i) => {
+                const c = answer[i];
+                const x = plan[i];
+                const xc = x ? answer[inBoard[x.pid] - 1] : null;      // 予想した人の実際のカード
+                const xw = x ? (x.word != null ? x.word : wordOf({pid: x.pid})) : "";
+                const ok = x && inBoard[x.pid] === i + 1;
+                return (
+                  <React.Fragment key={i}>
+                    {c ? (
+                      <div className={"arow" + (c.failed ? " ng" : "")}>
+                        <span className="arank">{i + 1}</span>
+                        <span className="anum">{c.num}</span>
+                        <div className="mbody">
+                          <div className="mname">{c.failed ? "✕ " : ""}{c.name}{diffMark(c.pid)}</div>
+                          <div className={"mword" + (wordOf(c) ? lenClass(wordOf(c)) : " empty")}>{wordOf(c) || "(たとえワードなし)"}</div>
+                        </div>
+                      </div>
+                    ) : <div />}
+                    {x ? (
+                      <div className={"arow plan" + (ok ? " hit" : " off")}>
+                        <span className="arank">{i + 1}</span>
+                        <span className="anum">{xc ? xc.num : ""}</span>
+                        <div className="mbody">
+                          <div className="mname">
+                            {x.name}
+                            {ok ? <span className="cmp hit">🎯 正解</span> : <span className="cmp off">正解 {inBoard[x.pid]}番目</span>}
+                          </div>
+                          <div className={"mword" + (xw ? lenClass(xw) : " empty")}>{xw || "(たとえワードなし)"}</div>
+                        </div>
+                      </div>
+                    ) : (i === 0 && !hasPlan ? <div className="cardrow-empty">予想が保存されていません</div> : <div />)}
+                  </React.Fragment>
+                );
+              })}
+            </div>
           </div>
-          <p className="note" style={{margin: "8px 0 0"}}>✕ は自分より大きい数字が先に出てしまったカードです。</p>
+          <p className="note" style={{margin: "8px 0 0"}}>
+            右は、最初のカードが出された瞬間の作戦ボードの並びとたとえワードです。✕ は自分より大きい数字が先に出てしまったカードです。
+          </p>
         </div>
       </div>
     </div>
